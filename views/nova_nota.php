@@ -340,13 +340,18 @@ require_once '../inc/db.php';
         // Exibir produtos
         function displayProducts() {
             if (availableProducts.length === 0) {
-                $('#productsList').html('<div class="alert alert-warning">Nenhum produto disponível</div>');
+                $('#productsList').html(`
+                    <div class="alert alert-warning">
+                        <h6><i class="bi bi-exclamation-triangle"></i> Nenhum produto disponível</h6>
+                        <p class="mb-0">Este cliente ainda não possui produtos cadastrados. 
+                        <a href="precos.php?client_id=${selectedClient}" class="alert-link">Clique aqui para adicionar produtos</a>.</p>
+                    </div>
+                `);
                 return;
             }
 
             let html = '';
             availableProducts.forEach(product => {
-                const price = getProductPrice(product, 1);
                 html += `
                     <div class="product-item" data-product-id="${product.id}">
                         <div class="row align-items-center">
@@ -355,7 +360,7 @@ require_once '../inc/db.php';
                                 <small class="text-muted">${product.size} | Código: ${product.code || 'N/A'}</small>
                             </div>
                             <div class="col-md-3 text-center">
-                                <span class="price-badge">R$ ${price.toFixed(2)}</span>
+                                <span class="price-badge">R$ ${parseFloat(product.price).toFixed(2)}</span>
                             </div>
                             <div class="col-md-3 text-end">
                                 <div class="input-group input-group-sm">
@@ -389,27 +394,6 @@ require_once '../inc/db.php';
             });
         }
 
-        // Obter preço do produto baseado na quantidade
-        function getProductPrice(product, quantity) {
-            if (!product.prices || product.prices.length === 0) {
-                return parseFloat(product.default_price);
-            }
-
-            // Encontrar o preço correto baseado na faixa de quantidade
-            for (let priceRange of product.prices) {
-                const min = priceRange.min_quantity;
-                const max = priceRange.max_quantity;
-                
-                if (max === null && quantity >= min) {
-                    return parseFloat(priceRange.price);
-                } else if (quantity >= min && quantity <= max) {
-                    return parseFloat(priceRange.price);
-                }
-            }
-
-            return parseFloat(product.default_price);
-        }
-
         // Adicionar item à nota
         function addItemToInvoice(productId, quantity) {
             const product = productsWithPrices[productId];
@@ -420,8 +404,9 @@ require_once '../inc/db.php';
             
             if (existingIndex >= 0) {
                 invoiceItems[existingIndex].quantity += quantity;
+                invoiceItems[existingIndex].total = invoiceItems[existingIndex].quantity * invoiceItems[existingIndex].unit_price;
             } else {
-                const unitPrice = getProductPrice(product, quantity);
+                const unitPrice = parseFloat(product.price);
                 invoiceItems.push({
                     product_id: productId,
                     name: product.name,
@@ -507,12 +492,8 @@ require_once '../inc/db.php';
             if (quantity < 1) quantity = 1;
             
             const item = invoiceItems[index];
-            const product = productsWithPrices[item.product_id];
-            const unitPrice = getProductPrice(product, quantity);
-            
             item.quantity = quantity;
-            item.unit_price = unitPrice;
-            item.total = unitPrice * quantity;
+            item.total = item.unit_price * quantity;
             
             displayInvoiceItems();
         }
