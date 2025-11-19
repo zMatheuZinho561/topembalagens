@@ -1,6 +1,6 @@
 <?php
 /**
- * Manipuladores de Requisições AJAX
+ * Manipuladores de Requisições AJAX - VERSÃO CORRIGIDA
  * Sistema de Emissão de Notas Fiscais
  */
 
@@ -20,6 +20,10 @@ try {
             getProducts();
             break;
         
+        case 'get_product':
+            getProduct();
+            break;
+        
         case 'save_client':
             saveClient();
             break;
@@ -30,6 +34,10 @@ try {
         
         case 'save_client_price':
             saveClientPrice();
+            break;
+        
+        case 'delete_client_price':
+            deleteClientPrice();
             break;
         
         case 'get_clients':
@@ -65,7 +73,7 @@ try {
 }
 
 /**
- * Buscar preços do cliente para todos os produtos
+ * Buscar preços do cliente para todos os produtos - VERSÃO CORRIGIDA
  */
 function getClientPrices() {
     $clientId = $_GET['client_id'] ?? 0;
@@ -74,6 +82,7 @@ function getClientPrices() {
         jsonResponse(false, 'ID do cliente não fornecido');
     }
     
+    // Query corrigida - sem min_quantity e max_quantity
     $sql = "SELECT 
                 p.id,
                 p.name,
@@ -81,50 +90,18 @@ function getClientPrices() {
                 p.size,
                 p.unit,
                 p.default_price,
-                COALESCE(cp.price, p.default_price) as price,
-                cp.min_quantity,
-                cp.max_quantity
+                COALESCE(cp.price, p.default_price) as price
             FROM products p
-            LEFT JOIN client_prices cp ON p.id = cp.product_id AND cp.client_id = ?
+            LEFT JOIN client_prices cp ON p.id = cp.product_id 
+                AND cp.client_id = ? 
+                AND cp.active = 1
             WHERE p.active = 1
             ORDER BY p.name, p.size";
     
     $stmt = query($sql, [$clientId]);
     $products = $stmt->fetchAll();
     
-    // Agrupar preços por faixa de quantidade
-    $productsWithPrices = [];
-    foreach ($products as $product) {
-        $productId = $product['id'];
-        
-        if (!isset($productsWithPrices[$productId])) {
-            $productsWithPrices[$productId] = [
-                'id' => $product['id'],
-                'name' => $product['name'],
-                'code' => $product['code'],
-                'size' => $product['size'],
-                'unit' => $product['unit'],
-                'default_price' => $product['default_price'],
-                'prices' => []
-            ];
-        }
-        
-        if ($product['price'] != $product['default_price']) {
-            $productsWithPrices[$productId]['prices'][] = [
-                'price' => $product['price'],
-                'min_quantity' => $product['min_quantity'],
-                'max_quantity' => $product['max_quantity']
-            ];
-        } else {
-            $productsWithPrices[$productId]['prices'][] = [
-                'price' => $product['default_price'],
-                'min_quantity' => 1,
-                'max_quantity' => null
-            ];
-        }
-    }
-    
-    jsonResponse(true, 'Preços carregados', array_values($productsWithPrices));
+    jsonResponse(true, 'Preços carregados', $products);
 }
 
 /**
@@ -136,6 +113,27 @@ function getProducts() {
     $products = $stmt->fetchAll();
     
     jsonResponse(true, 'Produtos carregados', $products);
+}
+
+/**
+ * Buscar um produto específico - ADICIONADO
+ */
+function getProduct() {
+    $id = $_GET['id'] ?? 0;
+    
+    if (!$id) {
+        jsonResponse(false, 'ID não fornecido');
+    }
+    
+    $sql = "SELECT * FROM products WHERE id = ?";
+    $stmt = query($sql, [$id]);
+    $product = $stmt->fetch();
+    
+    if ($product) {
+        jsonResponse(true, 'Produto encontrado', $product);
+    } else {
+        jsonResponse(false, 'Produto não encontrado');
+    }
 }
 
 /**
@@ -230,14 +228,12 @@ function saveProduct() {
 }
 
 /**
- * Salvar preço personalizado do cliente
+ * Salvar preço personalizado do cliente - VERSÃO SIMPLIFICADA
  */
 function saveClientPrice() {
     $clientId = $_POST['client_id'] ?? 0;
     $productId = $_POST['product_id'] ?? 0;
     $price = floatval($_POST['price'] ?? 0);
-    $minQuantity = intval($_POST['min_quantity'] ?? 1);
-    $maxQuantity = $_POST['max_quantity'] ? intval($_POST['max_quantity']) : null;
     
     if (!$clientId || !$productId) {
         jsonResponse(false, 'Cliente e produto são obrigatórios');
@@ -247,26 +243,42 @@ function saveClientPrice() {
         jsonResponse(false, 'Preço deve ser maior que zero');
     }
     
-    // Verificar se já existe um preço para essa faixa
-    $sql = "SELECT id FROM client_prices 
-            WHERE client_id = ? AND product_id = ? AND min_quantity = ?";
-    $stmt = query($sql, [$clientId, $productId, $minQuantity]);
+    // Verificar se já existe um preço para este cliente e produto
+    $sql = "SELECT id FROM client_prices WHERE client_id = ? AND product_id = ?";
+    $stmt = query($sql, [$clientId, $productId]);
     $existing = $stmt->fetch();
     
     try {
         if ($existing) {
-            $sql = "UPDATE client_prices SET price = ?, max_quantity = ? 
-                    WHERE id = ?";
-            query($sql, [$price, $maxQuantity, $existing['id']]);
+            // Atualizar preço existente
+            $sql = "UPDATE client_prices SET price = ?, active = 1 WHERE id = ?";
+            query($sql, [$price, $existing['id']]);
         } else {
-            $sql = "INSERT INTO client_prices (client_id, product_id, price, min_quantity, max_quantity)
-                    VALUES (?, ?, ?, ?, ?)";
-            query($sql, [$clientId, $productId, $price, $minQuantity, $maxQuantity]);
+            // Inserir novo preço
+            $sql = "INSERT INTO client_prices (client_id, product_id, price, active)
+                    VALUES (?, ?, ?, 1)";
+            query($sql, [$clientId, $productId, $price]);
         }
         jsonResponse(true, 'Preço salvo com sucesso');
     } catch (PDOException $e) {
-        jsonResponse(false, 'Erro ao salvar preço');
+        jsonResponse(false, 'Erro ao salvar preço: ' . $e->getMessage());
     }
+}
+
+/**
+ * Deletar preço personalizado do cliente - ADICIONADO
+ */
+function deleteClientPrice() {
+    $id = $_POST['id'] ?? 0;
+    
+    if (!$id) {
+        jsonResponse(false, 'ID não fornecido');
+    }
+    
+    $sql = "DELETE FROM client_prices WHERE id = ?";
+    query($sql, [$id]);
+    
+    jsonResponse(true, 'Preço removido com sucesso');
 }
 
 /**
@@ -311,10 +323,17 @@ function deleteClient() {
         jsonResponse(false, 'ID não fornecido');
     }
     
-    $sql = "DELETE FROM clients WHERE id = ?";
-    query($sql, [$id]);
-    
-    jsonResponse(true, 'Cliente excluído com sucesso');
+    try {
+        $sql = "DELETE FROM clients WHERE id = ?";
+        query($sql, [$id]);
+        jsonResponse(true, 'Cliente excluído com sucesso');
+    } catch (PDOException $e) {
+        // Se houver notas fiscais associadas
+        if ($e->getCode() == 23000) {
+            jsonResponse(false, 'Não é possível excluir cliente com notas fiscais emitidas');
+        }
+        throw $e;
+    }
 }
 
 /**

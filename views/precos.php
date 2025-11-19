@@ -1,6 +1,6 @@
 <?php
 /**
- * Página de Configuração de Preços por Cliente
+ * Página de Configuração de Preços por Cliente - VERSÃO SIMPLIFICADA
  * Sistema de Emissão de Notas Fiscais
  */
 require_once '../inc/db.php';
@@ -21,22 +21,16 @@ if (!$client) {
     exit;
 }
 
-// Buscar todos os produtos
-$sql = "SELECT * FROM products WHERE active = 1 ORDER BY name, size";
-$products = query($sql)->fetchAll();
-
-// Buscar preços do cliente
-$sql = "SELECT * FROM client_prices WHERE client_id = ? ORDER BY product_id, min_quantity";
-$clientPrices = query($sql, [$clientId])->fetchAll();
-
-// Organizar preços por produto
-$pricesByProduct = [];
-foreach ($clientPrices as $price) {
-    if (!isset($pricesByProduct[$price['product_id']])) {
-        $pricesByProduct[$price['product_id']] = [];
-    }
-    $pricesByProduct[$price['product_id']][] = $price;
-}
+// Buscar todos os produtos com preços do cliente
+$sql = "SELECT 
+            p.*,
+            cp.id as price_id,
+            cp.price as client_price
+        FROM products p
+        LEFT JOIN client_prices cp ON p.id = cp.product_id AND cp.client_id = ?
+        WHERE p.active = 1
+        ORDER BY p.name, p.size";
+$products = query($sql, [$clientId])->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -83,35 +77,30 @@ foreach ($clientPrices as $price) {
             box-shadow: 0 5px 15px rgba(155, 89, 182, 0.2);
         }
         
-        .price-range {
-            background: #f8f9fa;
-            border: 1px solid #dee2e6;
-            border-radius: 8px;
-            padding: 15px;
-            margin-bottom: 10px;
-            position: relative;
-        }
-        
         .price-badge {
             background: linear-gradient(135deg, #3498db 0%, #2980b9 100%);
             color: white;
-            padding: 5px 15px;
+            padding: 8px 20px;
             border-radius: 20px;
-            font-size: 0.9rem;
-        }
-        
-        .btn-remove-range {
-            position: absolute;
-            top: 10px;
-            right: 10px;
+            font-size: 1.1rem;
+            font-weight: bold;
         }
         
         .default-price-badge {
             background-color: #95a5a6;
             color: white;
-            padding: 3px 10px;
+            padding: 5px 12px;
             border-radius: 12px;
-            font-size: 0.8rem;
+            font-size: 0.85rem;
+        }
+        
+        .custom-price-input {
+            max-width: 200px;
+        }
+        
+        .has-custom-price {
+            border-color: #27ae60;
+            background-color: #f0fff4;
         }
     </style>
 </head>
@@ -122,7 +111,7 @@ foreach ($clientPrices as $price) {
             <div class="d-flex justify-content-between align-items-center">
                 <div>
                     <h1><i class="bi bi-tag-fill"></i> Configurar Preços Personalizados</h1>
-                    <p class="mb-0">Defina preços específicos e faixas de desconto</p>
+                    <p class="mb-0">Defina preços específicos para este cliente</p>
                 </div>
                 <a href="clientes.php" class="btn btn-light">
                     <i class="bi bi-arrow-left"></i> Voltar para Clientes
@@ -147,146 +136,89 @@ foreach ($clientPrices as $price) {
             </div>
         </div>
 
+        <!-- Instruções -->
+        <div class="alert alert-info mb-4">
+            <i class="bi bi-info-circle"></i> 
+            <strong>Como usar:</strong> Digite o preço personalizado para cada produto. Se não definir um preço, o preço padrão será usado nas notas fiscais.
+        </div>
+
         <!-- Lista de Produtos -->
         <div class="mb-3">
             <h4><i class="bi bi-box-seam"></i> Produtos e Preços</h4>
-            <p class="text-muted">Configure preços personalizados para este cliente. Se não configurar, o preço padrão será usado.</p>
         </div>
 
-        <?php foreach ($products as $product): ?>
-        <div class="product-price-card" data-product-id="<?= $product['id'] ?>">
-            <div class="row align-items-center mb-3">
-                <div class="col-md-6">
-                    <h5 class="mb-1"><?= htmlspecialchars($product['name']) ?></h5>
+        <?php foreach ($products as $product): 
+            $hasCustomPrice = !empty($product['client_price']);
+            $cardClass = $hasCustomPrice ? 'has-custom-price' : '';
+        ?>
+        <div class="product-price-card <?= $cardClass ?>" data-product-id="<?= $product['id'] ?>">
+            <div class="row align-items-center">
+                <div class="col-md-5">
+                    <h5 class="mb-1">
+                        <?= htmlspecialchars($product['name']) ?>
+                        <?php if ($hasCustomPrice): ?>
+                        <i class="bi bi-check-circle-fill text-success" title="Preço personalizado configurado"></i>
+                        <?php endif; ?>
+                    </h5>
                     <small class="text-muted">
                         <?= htmlspecialchars($product['size']) ?> | 
                         Código: <?= htmlspecialchars($product['code']) ?: 'N/A' ?> |
                         Unidade: <?= htmlspecialchars($product['unit']) ?>
                     </small>
                 </div>
+                
                 <div class="col-md-3 text-center">
                     <span class="default-price-badge">Preço Padrão</span><br>
-                    <strong style="font-size: 1.3rem; color: #95a5a6;"><?= formatMoney($product['default_price']) ?></strong>
+                    <strong style="font-size: 1.2rem; color: #95a5a6;">
+                        <?= formatMoney($product['default_price']) ?>
+                    </strong>
                 </div>
-                <div class="col-md-3 text-end">
-                    <button class="btn btn-success btn-sm btn-add-price" 
-                            data-product-id="<?= $product['id'] ?>">
-                        <i class="bi bi-plus-circle"></i> Adicionar Faixa
-                    </button>
-                </div>
-            </div>
-
-            <!-- Faixas de Preço Existentes -->
-            <div class="price-ranges" id="ranges-<?= $product['id'] ?>">
-                <?php if (isset($pricesByProduct[$product['id']])): ?>
-                    <?php foreach ($pricesByProduct[$product['id']] as $priceRange): ?>
-                    <div class="price-range">
-                        <button class="btn btn-sm btn-danger btn-remove-range" 
-                                data-range-id="<?= $priceRange['id'] ?>">
+                
+                <div class="col-md-4">
+                    <label class="form-label mb-1">
+                        <strong>Preço Personalizado:</strong>
+                    </label>
+                    <div class="input-group">
+                        <span class="input-group-text">R$</span>
+                        <input type="number" 
+                               class="form-control price-input" 
+                               step="0.01" 
+                               min="0.01"
+                               placeholder="<?= number_format($product['default_price'], 2, ',', '.') ?>"
+                               value="<?= $hasCustomPrice ? number_format($product['client_price'], 2, '.', '') : '' ?>"
+                               data-product-id="<?= $product['id'] ?>"
+                               data-price-id="<?= $product['price_id'] ?? '' ?>">
+                        <button class="btn btn-success btn-save-price" 
+                                data-product-id="<?= $product['id'] ?>"
+                                <?= !$hasCustomPrice ? 'style="display:none;"' : '' ?>>
+                            <i class="bi bi-check"></i>
+                        </button>
+                        <?php if ($hasCustomPrice): ?>
+                        <button class="btn btn-danger btn-remove-price" 
+                                data-price-id="<?= $product['price_id'] ?>">
                             <i class="bi bi-trash"></i>
                         </button>
-                        
-                        <div class="row align-items-center">
-                            <div class="col-md-4">
-                                <strong>Quantidade:</strong><br>
-                                <span class="text-muted">
-                                    <?= number_format($priceRange['min_quantity'], 0, ',', '.') ?>
-                                    <?php if ($priceRange['max_quantity']): ?>
-                                        a <?= number_format($priceRange['max_quantity'], 0, ',', '.') ?>
-                                    <?php else: ?>
-                                        ou mais
-                                    <?php endif; ?>
-                                    unidades
-                                </span>
-                            </div>
-                            <div class="col-md-4 text-center">
-                                <strong>Preço:</strong><br>
-                                <span class="price-badge"><?= formatMoney($priceRange['price']) ?></span>
-                            </div>
-                            <div class="col-md-4 text-end">
-                                <?php 
-                                $discount = (($product['default_price'] - $priceRange['price']) / $product['default_price']) * 100;
-                                if ($discount > 0):
-                                ?>
-                                <span class="badge bg-success">
-                                    <i class="bi bi-arrow-down"></i> <?= number_format($discount, 1) ?>% desconto
-                                </span>
-                                <?php endif; ?>
-                            </div>
-                        </div>
+                        <?php endif; ?>
                     </div>
-                    <?php endforeach; ?>
-                <?php else: ?>
-                    <div class="alert alert-info mb-0">
-                        <i class="bi bi-info-circle"></i> Nenhuma faixa de preço configurada. 
-                        Será usado o preço padrão.
-                    </div>
-                <?php endif; ?>
+                    <?php if ($hasCustomPrice): 
+                        $discount = (($product['default_price'] - $product['client_price']) / $product['default_price']) * 100;
+                    ?>
+                    <small class="text-muted mt-1 d-block">
+                        <?php if ($discount > 0): ?>
+                            <span class="text-success">
+                                <i class="bi bi-arrow-down"></i> <?= number_format($discount, 1) ?>% desconto
+                            </span>
+                        <?php elseif ($discount < 0): ?>
+                            <span class="text-danger">
+                                <i class="bi bi-arrow-up"></i> <?= number_format(abs($discount), 1) ?>% acréscimo
+                            </span>
+                        <?php endif; ?>
+                    </small>
+                    <?php endif; ?>
+                </div>
             </div>
         </div>
         <?php endforeach; ?>
-    </div>
-
-    <!-- Modal para Adicionar Faixa de Preço -->
-    <div class="modal fade" id="priceModal" tabindex="-1">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header bg-success text-white">
-                    <h5 class="modal-title">
-                        <i class="bi bi-tag"></i> Adicionar Faixa de Preço
-                    </h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                </div>
-                <form id="priceForm">
-                    <div class="modal-body">
-                        <input type="hidden" id="modalProductId" name="product_id">
-                        <input type="hidden" name="client_id" value="<?= $clientId ?>">
-                        
-                        <div class="mb-3">
-                            <label class="form-label">Produto</label>
-                            <input type="text" class="form-control" id="modalProductName" readonly>
-                        </div>
-                        
-                        <div class="row">
-                            <div class="col-md-6 mb-3">
-                                <label for="min_quantity" class="form-label">Quantidade Mínima *</label>
-                                <input type="number" class="form-control" id="min_quantity" 
-                                       name="min_quantity" min="1" value="1" required>
-                                <small class="text-muted">A partir de quantas unidades</small>
-                            </div>
-                            
-                            <div class="col-md-6 mb-3">
-                                <label for="max_quantity" class="form-label">Quantidade Máxima</label>
-                                <input type="number" class="form-control" id="max_quantity" 
-                                       name="max_quantity" min="1">
-                                <small class="text-muted">Deixe vazio para "ou mais"</small>
-                            </div>
-                        </div>
-                        
-                        <div class="mb-3">
-                            <label for="price" class="form-label">Preço Unitário *</label>
-                            <div class="input-group">
-                                <span class="input-group-text">R$</span>
-                                <input type="number" class="form-control" id="price" name="price" 
-                                       step="0.01" min="0.01" required>
-                            </div>
-                        </div>
-                        
-                        <div class="alert alert-warning">
-                            <i class="bi bi-exclamation-triangle"></i> 
-                            <strong>Atenção:</strong> Configure as faixas de quantidade em ordem crescente 
-                            para evitar conflitos.
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                        <button type="submit" class="btn btn-success">
-                            <i class="bi bi-check-circle"></i> Adicionar Faixa
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
     </div>
 
     <!-- Scripts -->
@@ -295,67 +227,102 @@ foreach ($clientPrices as $price) {
     
     <script>
         $(document).ready(function() {
-            // Adicionar nova faixa de preço
-            $('.btn-add-price').on('click', function() {
+            const clientId = <?= $clientId ?>;
+            
+            // Mostrar botão de salvar ao digitar
+            $('.price-input').on('input', function() {
                 const productId = $(this).data('product-id');
-                const productCard = $(this).closest('.product-price-card');
-                const productName = productCard.find('h5').text();
+                const value = $(this).val();
+                const saveBtn = $(`.btn-save-price[data-product-id="${productId}"]`);
                 
-                $('#modalProductId').val(productId);
-                $('#modalProductName').val(productName);
-                $('#priceModal').modal('show');
+                if (value && parseFloat(value) > 0) {
+                    saveBtn.show();
+                } else {
+                    saveBtn.hide();
+                }
             });
-
-            // Salvar faixa de preço
-            $('#priceForm').on('submit', function(e) {
-                e.preventDefault();
+            
+            // Salvar preço
+            $(document).on('click', '.btn-save-price', function() {
+                const productId = $(this).data('product-id');
+                const priceInput = $(`.price-input[data-product-id="${productId}"]`);
+                const price = parseFloat(priceInput.val());
+                
+                if (!price || price <= 0) {
+                    showAlert('Digite um preço válido', 'warning');
+                    return;
+                }
+                
+                $(this).prop('disabled', true).html('<span class="spinner-border spinner-border-sm"></span>');
                 
                 $.ajax({
                     url: '../ajax/handlers.php',
                     method: 'POST',
-                    data: $(this).serialize() + '&action=save_client_price',
+                    data: {
+                        action: 'save_client_price',
+                        client_id: clientId,
+                        product_id: productId,
+                        price: price
+                    },
                     success: function(response) {
                         if (response.success) {
                             showAlert(response.message, 'success');
-                            $('#priceModal').modal('hide');
-                            setTimeout(() => location.reload(), 1500);
+                            setTimeout(() => location.reload(), 1000);
                         } else {
                             showAlert(response.message, 'danger');
                         }
                     },
                     error: function() {
                         showAlert('Erro ao salvar preço', 'danger');
+                    },
+                    complete: function() {
+                        $(`.btn-save-price[data-product-id="${productId}"]`)
+                            .prop('disabled', false)
+                            .html('<i class="bi bi-check"></i>');
                     }
                 });
             });
-
-            // Remover faixa de preço
-            $('.btn-remove-range').on('click', function() {
-                if (!confirm('Deseja realmente remover esta faixa de preço?')) return;
+            
+            // Remover preço personalizado
+            $('.btn-remove-price').on('click', function() {
+                if (!confirm('Deseja realmente remover este preço personalizado? O preço padrão será usado.')) {
+                    return;
+                }
                 
-                const rangeId = $(this).data('range-id');
+                const priceId = $(this).data('price-id');
+                const btn = $(this);
+                
+                btn.prop('disabled', true);
                 
                 $.ajax({
                     url: '../ajax/handlers.php',
                     method: 'POST',
-                    data: { 
-                        action: 'delete_client_price', 
-                        id: rangeId 
+                    data: {
+                        action: 'delete_client_price',
+                        id: priceId
                     },
                     success: function(response) {
                         if (response.success) {
-                            showAlert('Faixa de preço removida', 'success');
-                            setTimeout(() => location.reload(), 1500);
+                            showAlert(response.message, 'success');
+                            setTimeout(() => location.reload(), 1000);
                         } else {
                             showAlert(response.message, 'danger');
+                            btn.prop('disabled', false);
                         }
+                    },
+                    error: function() {
+                        showAlert('Erro ao remover preço', 'danger');
+                        btn.prop('disabled', false);
                     }
                 });
             });
-
-            // Limpar formulário ao fechar modal
-            $('#priceModal').on('hidden.bs.modal', function() {
-                $('#priceForm')[0].reset();
+            
+            // Enter para salvar
+            $('.price-input').on('keypress', function(e) {
+                if (e.which === 13) {
+                    const productId = $(this).data('product-id');
+                    $(`.btn-save-price[data-product-id="${productId}"]`).click();
+                }
             });
         });
 
